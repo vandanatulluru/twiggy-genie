@@ -35,7 +35,13 @@ function parseConstraints(text, user) {
     .replace(/[^\p{L}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const hasSpecificIntent = Boolean(cuisine || minSpice || budgetMatch || /\b(dosa|biryani|curry|rice|paneer|chicken|prawn|dessert|lunch|dinner|breakfast|meal)\b/i.test(lower));
+  const hasSpecificIntent = Boolean(
+    cuisine
+    || minSpice
+    || budgetMatch
+    || /\b(jain|dosa|biryani|curry|rice|paneer|chicken|prawn|dessert|lunch|dinner|breakfast|meal)\b/i.test(lower)
+    || /\b(?:from|at)\s+[a-z][a-z0-9 ]+\d+\b/i.test(lower),
+  );
   return {
     allergens: [...new Set(allergens)],
     diet,
@@ -115,6 +121,30 @@ async function localTurn(user, thread, text, onEvent) {
       }
     }
     return { text: "I don't have a current order preview to confirm. Tell me what you'd like, and I'll show you the cart first.", needsConfirmation: false };
+  }
+
+  if (/\b(track|where is|status of)\b/i.test(normalized)) {
+    const explicitId = normalized.match(/\bT[0-9A-F]{12}\b/i)?.[0];
+    const orderId = explicitId || thread.lastOrder;
+    if (!orderId) return { text: "Which order would you like me to track? Share its order ID.", needsClarification: true, needsConfirmation: false };
+    try {
+      const order = callTool(user, thread, "track_order", { order_id: orderId }, onEvent);
+      return { text: `Order ${order.id} is ${order.status.replaceAll("_", " ").toLowerCase()}.`, order, needsConfirmation: false };
+    } catch (error) {
+      return { text: explainGuardrail(error), needsConfirmation: false };
+    }
+  }
+
+  if (/^\s*cancel\b.*\border\b/i.test(normalized)) {
+    const explicitId = normalized.match(/\bT[0-9A-F]{12}\b/i)?.[0];
+    const orderId = explicitId || thread.lastOrder;
+    if (!orderId) return { text: "Which order would you like to cancel? Share its order ID.", needsClarification: true, needsConfirmation: false };
+    try {
+      const order = callTool(user, thread, "cancel_order", { order_id: orderId }, onEvent);
+      return { text: `Order ${order.id} has been cancelled.`, order, needsConfirmation: false };
+    } catch (error) {
+      return { text: explainGuardrail(error), needsConfirmation: false };
+    }
   }
 
   if (/^(make it|change it to|set it to)\s+(two|three|four|\d+)\b/i.test(normalized) && thread.lastDishId) {
@@ -214,7 +244,10 @@ async function localTurn(user, thread, text, onEvent) {
       restaurant: option.restaurant,
       eta: option.travelMinutes + dish.prep_minutes,
       dish,
-      score: requestedTerms.reduce((score, term) => score + (dish.name.toLowerCase().includes(term) ? 2 : option.restaurant.name.toLowerCase().includes(term) ? 1 : 0), 0),
+      score: requestedTerms.reduce((score, term) =>
+        score
+          + (dish.name.toLowerCase().includes(term) ? 2 : 0)
+          + (option.restaurant.name.toLowerCase().includes(term) || option.restaurant.cuisine.toLowerCase().includes(term) ? 1 : 0), 0),
     })))
       .filter((item) => !constraints.maxEta || item.eta <= constraints.maxEta)
       .filter((item) => !constraints.minSpice || item.dish.spice_level >= constraints.minSpice)
@@ -286,6 +319,9 @@ async function modelTurn(user, thread, text, onEvent) {
     function: { name, description: spec.description, parameters: schemaFor(name) },
   }));
   thread.messages.push({ role: "user", content: text });
+  const confirmationAtTurnStart = thread.pendingConfirmation;
+  const highValueAtTurnStart = thread.pendingHighValue;
+  let highValuePreviewCreatedThisTurn = null;
   let cost = 0;
   try {
     for (let turn = 0; turn < 6; turn += 1) {
@@ -297,20 +333,64 @@ async function modelTurn(user, thread, text, onEvent) {
           messages: [{ role: "system", content: systemPrompt }, ...thread.messages],
           tools,
           tool_choice: "auto",
+          stream: true,
+          stream_options: { include_usage: true },
         }),
       });
       if (!response.ok) throw new Error(`Agent provider returned HTTP ${response.status}`);
-      const payload = await response.json();
-      cost += ((payload.usage?.prompt_tokens || 0) * 0.15 + (payload.usage?.completion_tokens || 0) * 0.6) / 1_000_000;
-      const message = payload.choices?.[0]?.message;
+      if (!response.body) throw new Error("Agent provider returned an empty stream");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let content = "";
+      let usage;
+      const streamedToolCalls = new Map();
+      const consumeRecord = (record) => {
+        const line = record.split("\n").find((part) => part.startsWith("data: "));
+        if (!line || line.slice(6) === "[DONE]") return;
+        const payload = JSON.parse(line.slice(6));
+        if (payload.error) throw new Error(payload.error.message || "Agent provider stream failed");
+        if (payload.usage) usage = payload.usage;
+        const delta = payload.choices?.[0]?.delta;
+        if (typeof delta?.content === "string") {
+          content += delta.content;
+          onEvent({ type: "text", text: delta.content });
+        }
+        for (const fragment of delta?.tool_calls || []) {
+          const call = streamedToolCalls.get(fragment.index) || {
+            id: "",
+            type: "function",
+            function: { name: "", arguments: "" },
+          };
+          if (fragment.id) call.id += fragment.id;
+          if (fragment.function?.name) call.function.name += fragment.function.name;
+          if (fragment.function?.arguments) call.function.arguments += fragment.function.arguments;
+          streamedToolCalls.set(fragment.index, call);
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const records = buffer.split("\n\n");
+        buffer = records.pop() || "";
+        for (const record of records) consumeRecord(record);
+        if (done) break;
+      }
+      if (buffer.trim()) consumeRecord(buffer);
+      if (usage) cost += (usage.prompt_tokens * 0.15 + usage.completion_tokens * 0.6) / 1_000_000;
+      const toolCalls = [...streamedToolCalls.entries()]
+        .sort(([first], [second]) => first - second)
+        .map(([, call]) => call);
+      const message = {
+        role: "assistant",
+        content: content || null,
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      };
       if (!message) throw new Error("Agent provider returned no assistant message");
       thread.messages.push(message);
       if (!message.tool_calls?.length) {
         const finalText = String(message.content || "I couldn't complete that request.");
         thread.messages = thread.messages.slice(-30);
-        for (const part of finalText.match(/.{1,90}(?:\s|$)/g) || [finalText]) {
-          if (part) onEvent({ type: "text", text: part });
-        }
         return { text: finalText, cost };
       }
       for (const call of message.tool_calls) {
@@ -323,16 +403,24 @@ async function modelTurn(user, thread, text, onEvent) {
         }
         let result;
         try {
-          if (name === "place_order" && (!isAffirmative(text) || !thread.pendingConfirmation)) {
+          const confirmsExistingPreview = confirmationAtTurnStart
+            && thread.pendingConfirmation === confirmationAtTurnStart
+            && args.confirmation_id === confirmationAtTurnStart;
+          const confirmsHighValuePreview = highValueAtTurnStart
+            && highValuePreviewCreatedThisTurn
+            && args.confirmation_id === highValuePreviewCreatedThisTurn;
+          if (name === "place_order" && (!isAffirmative(text) || (!confirmsExistingPreview && !confirmsHighValuePreview))) {
             throw new Error("The user has not confirmed the current preview");
           }
           if (name === "place_order" && args.confirmation_id !== thread.pendingConfirmation) {
             throw new Error("The confirmation id does not match the current preview");
           }
           result = callTool(user, thread, name, args, onEvent);
+          if (name === "preview_order" && highValueAtTurnStart && args.acknowledge_over_2000 && result.confirmation_id) {
+            highValuePreviewCreatedThisTurn = result.confirmation_id;
+          }
         } catch (error) {
           result = { error: error.message };
-          onEvent({ type: "tool_error", name, message: error.message });
         }
         thread.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       }

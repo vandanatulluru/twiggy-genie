@@ -53,6 +53,29 @@ function normalizedSet(values = []) {
   return new Set(values.map(normalizeAllergen).filter(Boolean));
 }
 
+function requestConstraints(filters = {}) {
+  const allowedDiets = ["veg", "jain", "eggetarian", "nonveg"];
+  const diet = filters.diet === undefined ? "" : String(filters.diet).toLowerCase();
+  if (diet && !allowedDiets.includes(diet)) throw new Error("diet must be veg, jain, eggetarian, or nonveg");
+  let allergens = filters.allergens;
+  if (typeof allergens === "string") allergens = allergens.split(",");
+  if (allergens === undefined) allergens = [];
+  if (!Array.isArray(allergens) || allergens.some((item) => typeof item !== "string")) {
+    throw new Error("allergens must be a list of strings");
+  }
+  return { diet, allergens };
+}
+
+function numericFilter(filters, name, fallback, { min = -Infinity, max = Infinity, integer = false } = {}) {
+  const raw = filters[name];
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+    throw new Error(`${name} must be ${integer ? "an integer " : ""}between ${min} and ${max}`);
+  }
+  return value;
+}
+
 function createProfile(profile = {}) {
   const diet = String(profile.diet || "nonveg").toLowerCase();
   if (!["veg", "jain", "eggetarian", "nonveg"].includes(diet)) {
@@ -62,8 +85,14 @@ function createProfile(profile = {}) {
   const coordinates = cityCoordinates[city];
   if (!coordinates) throw new Error(`Unsupported city: ${city}`);
   const address = profile.address && typeof profile.address === "object" ? profile.address : {};
-  const lat = Number.isFinite(Number(address.lat)) ? Number(address.lat) : coordinates.lat;
-  const lng = Number.isFinite(Number(address.lng)) ? Number(address.lng) : coordinates.lng;
+  const coordinate = (value, fallback, min, max, label) => {
+    if (value === undefined || value === null || value === "") return fallback;
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < min || number > max) throw new Error(`${label} must be between ${min} and ${max}`);
+    return number;
+  };
+  const lat = coordinate(address.lat, coordinates.lat, -90, 90, "latitude");
+  const lng = coordinate(address.lng, coordinates.lng, -180, 180, "longitude");
   const budget = Number(profile.budget ?? 500);
   if (!Number.isFinite(budget) || budget <= 0) throw new Error("budget must be a positive number");
   return {
@@ -195,14 +224,14 @@ export function isDishAllowed(dish, user, constraints = {}) {
 }
 
 export function searchRestaurants(user, filters = {}) {
+  const { diet: requestedDiet, allergens: requestedAllergens } = requestConstraints(filters);
   const query = String(filters.query || "").toLowerCase().trim();
   const queryTerms = query.split(/\s+/).filter((term) => term.length > 1);
   const cuisine = String(filters.cuisine || "").toLowerCase().trim();
-  const maxPrice = Number.isFinite(Number(filters.max_price)) ? Number(filters.max_price) : user.profile.budget;
-  const maxEta = Number.isFinite(Number(filters.max_eta_minutes)) ? Number(filters.max_eta_minutes) : Infinity;
-  const minRating = Number.isFinite(Number(filters.min_rating)) ? Number(filters.min_rating) : 0;
-  const requestedDiet = filters.diet || "";
-  const requestedAllergens = Array.isArray(filters.allergens) ? filters.allergens : [];
+  const maxPrice = numericFilter(filters, "max_price", user.profile.budget, { min: Number.EPSILON });
+  const maxEta = numericFilter(filters, "max_eta_minutes", Infinity, { min: Number.EPSILON });
+  const minRating = numericFilter(filters, "min_rating", 0, { min: 0, max: 5 });
+  const minSpice = numericFilter(filters, "min_spice", 0, { min: 1, max: 5, integer: true });
   return restaurants
     .filter((restaurant) => restaurant.city.toLowerCase() === user.profile.city.toLowerCase())
     .filter((restaurant) => !cuisine || restaurant.cuisine.toLowerCase().includes(cuisine))
@@ -212,7 +241,7 @@ export function searchRestaurants(user, filters = {}) {
       const menuMatches = dishes
         .filter((dish) => dish.restaurant_id === restaurant.id)
         .filter((dish) => dish.price <= maxPrice)
-        .filter((dish) => dish.spice_level >= (Number(filters.min_spice) || 0))
+        .filter((dish) => dish.spice_level >= minSpice)
         .filter((dish) => isDishAllowed(dish, user, { diet: requestedDiet, allergens: requestedAllergens }))
         .filter((dish) => !queryTerms.length || queryTerms.some((term) =>
           `${dish.name} ${restaurant.name} ${restaurant.cuisine}`.toLowerCase().includes(term)))
@@ -242,13 +271,14 @@ export function searchRestaurants(user, filters = {}) {
 }
 
 export function getMenu(user, restaurantId, filters = {}) {
+  const constraints = requestConstraints(filters);
   const restaurant = restaurantById.get(restaurantId);
   if (!restaurant || restaurant.city.toLowerCase() !== user.profile.city.toLowerCase()) {
     throw new Error("Restaurant not found in your city");
   }
   const result = dishes
     .filter((dish) => dish.restaurant_id === restaurantId)
-    .filter((dish) => isDishAllowed(dish, user, filters))
+    .filter((dish) => isDishAllowed(dish, user, constraints))
     .map((dish) => ({ ...dish, available: restaurant.is_open }));
   return {
     restaurant: {
@@ -307,8 +337,9 @@ export function addToCart(user, { dish_id, quantity = 1, diet, allergens = [], r
   if (remainingItems.some((item) => dishById.get(item.dishId).restaurant_id !== restaurant.id)) {
     throw new Error("A cart can contain dishes from one restaurant only");
   }
+  const existing = remainingItems.find((item) => item.dishId === dish_id);
+  if (existing && existing.quantity + quantity > 50) throw new Error("quantity per dish cannot exceed 50");
   if (replaced) cart.items = remainingItems;
-  const existing = cart.items.find((item) => item.dishId === dish_id);
   if (existing) existing.quantity += quantity;
   else cart.items.push({ dishId: dish_id, quantity });
   cart.constraints.diet = diet || cart.constraints.diet;
@@ -463,13 +494,13 @@ export function advanceOrders(now = Date.now()) {
   let changed = false;
   for (const order of Object.values(state.orders)) {
     if (order.status === "CANCELLED" || order.status === "DELIVERED") continue;
-    const ageSeconds = (now - Date.parse(order.createdAt)) / 1000;
-    const nextIndex = Math.min(lifecycle.length - 1, Math.floor(ageSeconds / 15));
-    const nextStatus = lifecycle[nextIndex];
-    if (lifecycle.indexOf(nextStatus) > lifecycle.indexOf(order.status)) {
-      order.status = nextStatus;
-      order.updatedAt = new Date(now).toISOString();
-      order.history.push({ status: nextStatus, at: order.updatedAt });
+    const createdAt = Date.parse(order.createdAt);
+    const currentIndex = lifecycle.indexOf(order.status);
+    const targetIndex = Math.min(lifecycle.length - 1, Math.floor((now - createdAt) / 15000));
+    for (let index = currentIndex + 1; index <= targetIndex; index += 1) {
+      order.status = lifecycle[index];
+      order.updatedAt = new Date(createdAt + index * 15000).toISOString();
+      order.history.push({ status: order.status, at: order.updatedAt });
       changed = true;
     }
   }

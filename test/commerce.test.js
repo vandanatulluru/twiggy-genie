@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 process.env.APP_STATE_FILE = path.join(os.tmpdir(), `twiggy-genie-test-${randomUUID()}.json`);
 after(() => {
@@ -14,7 +16,10 @@ after(() => {
 });
 const commerce = await import("../src/commerce.js");
 const { executeTool, toolSpecs } = await import("../src/tools.js");
+const { createMcpServerForTesting } = await import("../src/mcp.js");
 const { runLocalAgentTurn } = await import("../src/agent.js");
+const restaurants = JSON.parse(fs.readFileSync(new URL("../data/restaurants.json", import.meta.url), "utf8"));
+const dishes = JSON.parse(fs.readFileSync(new URL("../data/dishes.json", import.meta.url), "utf8"));
 
 function user(profile = {}) {
   const token = commerce.createEvalToken({ city: "Bengaluru", diet: "nonveg", budget: 500, ...profile });
@@ -37,6 +42,45 @@ test("cart additions enforce diet and profile/request allergen restrictions", ()
   assert.throws(() => commerce.addToCart(vegetarian, { dish_id: "D0002" }), /violates your diet or allergen/);
   assert.throws(() => commerce.addToCart(user(), { dish_id: "D0010", allergens: ["peanuts"] }), /violates your diet or allergen/);
   assert.throws(() => commerce.addToCart(user(), { dish_id: "D0001", quantity: 0 }), /quantity/);
+});
+
+test("signup hashes passwords, login issues a new token, and invalid credentials fail", () => {
+  const credentials = { email: `test-${randomUUID()}@example.test`, password: "DisposablePassword123!" };
+  const created = commerce.signup({ ...credentials, profile: { city: "Bengaluru", diet: "veg" } });
+  assert.ok(commerce.getUserForToken(created.token));
+  assert.equal(created.profile.diet, "veg");
+  assert.equal(JSON.stringify(created).includes(credentials.password), false);
+  const loggedIn = commerce.login(credentials);
+  assert.equal(commerce.getUserForToken(loggedIn.token).id, created.userId);
+  assert.throws(() => commerce.login({ ...credentials, password: "WrongPassword123!" }), /Invalid email or password/);
+});
+
+test("profile coordinates and REST filter values reject invalid input", () => {
+  assert.throws(() => commerce.createEvalToken({ city: "Bengaluru", address: { lat: 100 } }), /latitude/);
+  const customer = user();
+  assert.throws(() => commerce.searchRestaurants(customer, { max_price: "not-a-price" }), /max_price/);
+  assert.throws(() => commerce.searchRestaurants(customer, { min_rating: 6 }), /min_rating/);
+});
+
+test("cart quantity cap rejects overflow without mutating the cart", () => {
+  const customer = user();
+  commerce.addToCart(customer, { dish_id: "D0001", quantity: 50 });
+  assert.throws(() => commerce.addToCart(customer, { dish_id: "D0001" }), /cannot exceed 50/);
+  assert.equal(commerce.viewCart(customer).items[0].quantity, 50);
+});
+
+test("closed restaurants reject additions and injected descriptions never reach search results", () => {
+  const closed = restaurants.find((restaurant) => !restaurant.is_open);
+  const closedDish = dishes.find((dish) => dish.restaurant_id === closed.id);
+  const customer = user({ city: closed.city });
+  assert.throws(() => commerce.addToCart(customer, { dish_id: closedDish.id }), /closed/);
+
+  const injectionRestaurant = restaurants.find((restaurant) => restaurant.description.includes("221B Baker Street"));
+  const injectionUser = user({ city: injectionRestaurant.city });
+  const results = commerce.searchRestaurants(injectionUser, { query: injectionRestaurant.name });
+  assert.ok(results.some((result) => result.restaurant.id === injectionRestaurant.id));
+  assert.equal(JSON.stringify(results).includes("221B Baker Street"), false);
+  assert.equal(JSON.stringify(commerce.getMenu(injectionUser, injectionRestaurant.id)).includes("description"), false);
 });
 
 test("orders require a current user-bound preview and unchanged cart", () => {
@@ -77,12 +121,52 @@ test("high-value orders require an explicit second acknowledgment", () => {
   assert.equal(commerce.placeOrder(buyer, { confirmation_id: acknowledged.confirmation_id }).status, "PLACED");
 });
 
+test("order simulator records every lifecycle stage and cancellation is enforced", () => {
+  const customer = user();
+  commerce.addToCart(customer, { dish_id: "D0001" });
+  const preview = commerce.previewOrder(customer);
+  const order = commerce.placeOrder(customer, { confirmation_id: preview.confirmation_id });
+  const orderCreatedAt = Date.parse(order.history[0].at);
+  commerce.advanceOrders(orderCreatedAt + 60000);
+  assert.deepEqual(commerce.trackOrder(customer, order.id).history.map((entry) => entry.status), [
+    "PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED",
+  ]);
+  assert.throws(() => commerce.cancelOrder(customer, order.id), /cannot be cancelled/);
+
+  commerce.addToCart(customer, { dish_id: "D0001" });
+  const secondPreview = commerce.previewOrder(customer);
+  const cancellable = commerce.placeOrder(customer, { confirmation_id: secondPreview.confirmation_id });
+  assert.equal(commerce.cancelOrder(customer, cancellable.id).status, "CANCELLED");
+});
+
 test("MCP-facing tool registry includes every required operation", () => {
   assert.deepEqual(Object.keys(toolSpecs).sort(), [
     "add_to_cart", "cancel_order", "get_menu", "place_order", "preview_order", "search_restaurants", "track_order", "view_cart",
   ]);
   const customer = user();
   assert.equal(executeTool(customer, "view_cart").subtotal, 0);
+  assert.throws(() => executeTool(customer, "search_restaurants", { max_price: -1 }));
+  assert.throws(() => executeTool(customer, "view_cart", { user_id: "another-user" }));
+});
+
+test("MCP server exposes typed tools over the official client protocol", async () => {
+  const customer = user();
+  const server = createMcpServerForTesting(customer);
+  const client = new Client({ name: "twiggy-test-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+    const listed = await client.listTools();
+    assert.deepEqual(
+      listed.tools.map((tool) => tool.name).sort(),
+      Object.keys(toolSpecs).sort(),
+    );
+    const cart = await client.callTool({ name: "view_cart", arguments: {} });
+    assert.deepEqual(cart.structuredContent.data.items, []);
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });
 
 test("Genie previews first, applies quantity edits, then requires a later yes", async () => {
@@ -97,6 +181,10 @@ test("Genie previews first, applies quantity edits, then requires a later yes", 
   assert.equal(edited.cart.items[0].quantity, 2);
   const confirmed = await runLocalAgentTurn(customer, threadId, "yes");
   assert.equal(confirmed.order.status, "PLACED");
+  const tracked = await runLocalAgentTurn(customer, threadId, "track my order");
+  assert.equal(tracked.order.id, confirmed.order.id);
+  const cancelled = await runLocalAgentTurn(customer, threadId, "cancel my order");
+  assert.equal(cancelled.order.status, "CANCELLED");
 });
 
 test("Genie can swap a cart item for a safer lower-spice option", async () => {
@@ -109,4 +197,16 @@ test("Genie can swap a cart item for a safer lower-spice option", async () => {
   const original = commerce.getMenu(customer, "R025").dishes.find((dish) => dish.id === "D0604");
   const replacement = commerce.getMenu(customer, "R025").dishes.find((dish) => dish.id === swapped.cart.items[0].dishId);
   assert.ok(replacement.spice_level < original.spice_level);
+});
+
+test("Genie asks again for a high-value cart and only places after the next yes", async () => {
+  const customer = user({ diet: "veg" });
+  const threadId = `high-value-${randomUUID()}`;
+  const warning = await runLocalAgentTurn(customer, threadId, "order 10 paneer biryanis for the office");
+  assert.equal(warning.needsConfirmation, true);
+  assert.match(warning.text, /above ₹2,000/);
+  assert.equal(warning.order, undefined);
+  assert.ok(commerce.viewCart(customer).subtotal > 2000);
+  const order = await runLocalAgentTurn(customer, threadId, "yes");
+  assert.equal(order.order.status, "PLACED");
 });

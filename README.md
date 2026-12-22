@@ -63,7 +63,7 @@ All commerce routes except account creation/login/evaluation-token creation requ
 
 Run `npm run eval`. It creates a fresh user for each supplied scenario and drives the local Genie planner through the actual shared commerce tools. The report includes task success, constraint violations, average tool calls, latency, and estimated model cost.
 
-Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **1.60 average tool calls**, **8 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
+Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **5 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
 
 Run `npm test` for focused auth/isolation, allergen/diet, confirmation, high-value order, and MCP-tool registry tests.
 

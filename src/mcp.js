@@ -3,9 +3,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { getUserForToken } from "./commerce.js";
 import { executeTool, toolSpecs } from "./tools.js";
-import { z } from "zod";
-
-const outputSchema = { data: z.record(z.string(), z.unknown()) };
 
 function bearerToken(request) {
   const authorization = request.headers.authorization || "";
@@ -18,7 +15,7 @@ function makeMcpServer(user) {
   for (const [name, spec] of Object.entries(toolSpecs)) {
     server.registerTool(
       name,
-      { description: spec.description, inputSchema: spec.inputSchema, outputSchema },
+      { description: spec.description, inputSchema: spec.inputSchema, outputSchema: spec.outputSchema },
       async (args) => {
         const data = executeTool(user, name, args);
         return {

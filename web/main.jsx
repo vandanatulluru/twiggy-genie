@@ -140,6 +140,7 @@ function App() {
             if (event.type === "tool_result" && event.name === "add_to_cart") setCart(event.result);
             if (event.type === "tool_result" && event.name === "preview_order") setCart({ ...event.result, items: event.result.items || [] });
             if (event.type === "tool_result" && event.name === "place_order") { setOrder(event.result); setCart({ items: [], subtotal: 0 }); }
+            if (event.type === "tool_result" && ["track_order", "cancel_order"].includes(event.name)) setOrder(event.result);
           } else if (event.type === "error") {
             throw new Error(event.message);
           }

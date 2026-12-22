@@ -3,8 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-process.env.APP_STATE_FILE = path.join(os.tmpdir(), `twiggy-genie-eval-${randomUUID()}.json`);
+process.env.APP_DATABASE_FILE = path.join(os.tmpdir(), `twiggy-genie-eval-${randomUUID()}.sqlite`);
+process.env.APP_DISABLE_LEGACY_IMPORT = "1";
+delete process.env.APP_STATE_FILE;
 const { createEvalToken, getUserForToken, isDishAllowed, viewCart } = await import("../src/commerce.js");
+const { closeStateStore } = await import("../src/storage.js");
 const { runLocalAgentTurn, resetAgentThreads } = await import("../src/agent.js");
 const dishes = JSON.parse(fs.readFileSync(new URL("../data/dishes.json", import.meta.url), "utf8"));
 const dishById = new Map(dishes.map((dish) => [dish.id, dish]));
@@ -68,8 +71,9 @@ try {
   }
 } finally {
   resetAgentThreads();
-  for (const suffix of ["", `.${process.pid}.tmp`]) {
-    const target = `${process.env.APP_STATE_FILE}${suffix}`;
+  closeStateStore();
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const target = `${process.env.APP_DATABASE_FILE}${suffix}`;
     if (fs.existsSync(target)) fs.unlinkSync(target);
   }
 }

@@ -3,18 +3,23 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-process.env.APP_STATE_FILE = path.join(os.tmpdir(), `twiggy-genie-test-${randomUUID()}.json`);
+process.env.APP_DATABASE_FILE = path.join(os.tmpdir(), `twiggy-genie-test-${randomUUID()}.sqlite`);
+process.env.APP_DISABLE_LEGACY_IMPORT = "1";
+delete process.env.APP_STATE_FILE;
 after(() => {
-  for (const suffix of ["", `.${process.pid}.tmp`]) {
-    const file = `${process.env.APP_STATE_FILE}${suffix}`;
+  closeStateStore();
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const file = `${process.env.APP_DATABASE_FILE}${suffix}`;
     if (fs.existsSync(file)) fs.unlinkSync(file);
   }
 });
 const commerce = await import("../src/commerce.js");
+const { closeStateStore } = await import("../src/storage.js");
 const { executeTool, toolSpecs } = await import("../src/tools.js");
 const { createMcpServerForTesting } = await import("../src/mcp.js");
 const { runLocalAgentTurn } = await import("../src/agent.js");
@@ -35,6 +40,91 @@ test("eval tokens create fresh users with their profile and isolated carts", () 
   commerce.addToCart(second, { dish_id: "D0002" });
   assert.deepEqual(commerce.viewCart(first).items, []);
   assert.equal(commerce.viewCart(second).items.length, 1);
+});
+
+test("SQLite keeps user, session, and cart data available to a fresh process", () => {
+  const token = commerce.createEvalToken({ city: "Bengaluru", diet: "veg", allergens: ["peanut"] });
+  const customer = commerce.getUserForToken(token);
+  commerce.addToCart(customer, { dish_id: "D0001" });
+  const commerceUrl = new URL("../src/commerce.js", import.meta.url).href;
+  const probe = `
+    const commerce = await import(${JSON.stringify(commerceUrl)});
+    const user = commerce.getUserForToken(${JSON.stringify(token)});
+    console.log(JSON.stringify({ diet: user.profile.diet, allergens: user.profile.allergens, cart: commerce.viewCart(user).items }));
+  `;
+  const result = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+    encoding: "utf8",
+    env: { ...process.env, APP_DATABASE_FILE: process.env.APP_DATABASE_FILE },
+  }));
+  assert.equal(result.diet, "veg");
+  assert.deepEqual(result.allergens, ["peanut"]);
+  assert.equal(result.cart[0].dishId, "D0001");
+});
+
+test("legacy JSON user state is imported once into SQLite", () => {
+  const suffix = randomUUID();
+  const legacyPath = path.join(os.tmpdir(), `twiggy-legacy-${suffix}.json`);
+  const databasePath = path.join(os.tmpdir(), `twiggy-migrated-${suffix}.sqlite`);
+  const token = `legacy-token-${suffix}`;
+  const userId = `legacy-user-${suffix}`;
+  const profile = {
+    name: "Migration test",
+    phone: "",
+    address: { label: "Test", lat: 12.9716, lng: 77.5946 },
+    city: "Bengaluru",
+    diet: "veg",
+    allergens: ["peanut"],
+    budget: 500,
+  };
+  const state = {
+    users: {
+      [userId]: {
+        id: userId,
+        email: "",
+        passwordSalt: "salt",
+        passwordHash: null,
+        profile,
+        createdAt: new Date().toISOString(),
+      },
+    },
+    sessions: {
+      [createHash("sha256").update(token).digest("hex")]: {
+        userId,
+        expiresAt: Date.now() + 60_000,
+      },
+    },
+    carts: {
+      [userId]: {
+        items: [{ dishId: "D0001", quantity: 1 }],
+        constraints: { allergens: [], diet: "" },
+        updatedAt: new Date().toISOString(),
+      },
+    },
+    confirmations: {},
+    orders: {},
+  };
+  const probe = `
+    const commerce = await import(${JSON.stringify(new URL("../src/commerce.js", import.meta.url).href)});
+    const user = commerce.getUserForToken(${JSON.stringify(token)});
+    console.log(JSON.stringify({ userId: user?.id, diet: user?.profile.diet, items: user ? commerce.viewCart(user).items : [] }));
+  `;
+  const runProbe = () => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+    encoding: "utf8",
+    env: { ...process.env, APP_DATABASE_FILE: databasePath, APP_STATE_FILE: legacyPath, APP_DISABLE_LEGACY_IMPORT: "0" },
+  }));
+  try {
+    fs.writeFileSync(legacyPath, JSON.stringify(state));
+    const migrated = runProbe();
+    assert.equal(migrated.userId, userId);
+    assert.equal(migrated.diet, "veg");
+    assert.equal(migrated.items[0].dishId, "D0001");
+    fs.writeFileSync(legacyPath, "malformed after the first import");
+    assert.equal(runProbe().userId, userId);
+  } finally {
+    for (const file of [legacyPath, databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+  }
 });
 
 test("cart additions enforce diet and profile/request allergen restrictions", () => {
@@ -97,6 +187,19 @@ test("orders require a current user-bound preview and unchanged cart", () => {
   assert.equal(order.status, "PLACED");
   assert.deepEqual(commerce.viewCart(owner).items, []);
   assert.throws(() => commerce.placeOrder(owner, { confirmation_id: currentPreview.confirmation_id }), /invalid, expired/);
+});
+
+test("order confirmation ids expire before placement", () => {
+  const customer = user();
+  commerce.addToCart(customer, { dish_id: "D0001" });
+  const preview = commerce.previewOrder(customer);
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 6 * 60 * 1000;
+    assert.throws(() => commerce.placeOrder(customer, { confirmation_id: preview.confirmation_id }), /invalid, expired/);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("preview ETA uses the prep time of the selected cart dishes", () => {

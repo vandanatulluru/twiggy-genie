@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadState, persistState } from "./storage.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(root, "../data");
@@ -9,7 +10,6 @@ const restaurants = JSON.parse(fs.readFileSync(path.join(dataDir, "restaurants.j
 const dishes = JSON.parse(fs.readFileSync(path.join(dataDir, "dishes.json"), "utf8"));
 const restaurantById = new Map(restaurants.map((item) => [item.id, item]));
 const dishById = new Map(dishes.map((item) => [item.id, item]));
-const statePath = path.resolve(process.env.APP_STATE_FILE || path.join(dataDir, "app-state.json"));
 const cityCoordinates = {
   Bengaluru: { lat: 12.9716, lng: 77.5946 },
   Mumbai: { lat: 19.076, lng: 72.8777 },
@@ -21,26 +21,10 @@ const cityCoordinates = {
 const confirmationLifetimeMs = 5 * 60 * 1000;
 const highValueThreshold = 2000;
 
-function freshState() {
-  return { users: {}, sessions: {}, carts: {}, confirmations: {}, orders: {} };
-}
-
-function loadState() {
-  try {
-    return { ...freshState(), ...JSON.parse(fs.readFileSync(statePath, "utf8")) };
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-    return freshState();
-  }
-}
-
 let state = loadState();
 
 function persist() {
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  const temporary = `${statePath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
-  fs.renameSync(temporary, statePath);
+  persistState(state);
 }
 
 function normalizeAllergen(value) {

@@ -14,7 +14,7 @@ npm run dev
 
 The web app is at `http://localhost:5173`; the API and MCP endpoint are at `http://localhost:3000`. Sign up in Genie or use the evaluation-token endpoint below. `npm run build` builds the client; `npm start` serves the production build and API from port 3000.
 
-`.env.example` documents `PORT`, `APP_STATE_FILE`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`. Set `OPENAI_API_KEY` in `.env` to enable the OpenAI-compatible chat-completions agent. Without a key, Genie uses the built-in local intent planner, which handles the supplied intent set and calls the same guarded tool dispatcher. The web client streams assistant text and displays tool-call/result traces in either mode.
+`.env.example` documents `PORT`, `APP_DATABASE_FILE`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`. Runtime state is stored in a local SQLite database. Existing `APP_STATE_FILE` JSON state is imported once at startup. Set `OPENAI_API_KEY` in `.env` to enable the OpenAI-compatible chat-completions agent. Without a key, Genie uses the built-in local intent planner, which handles the supplied intent set and calls the same guarded tool dispatcher. The web client streams assistant text and displays tool-call/result traces in either mode.
 
 ## Test access
 
@@ -63,9 +63,9 @@ All commerce routes except account creation/login/evaluation-token creation requ
 
 Run `npm run eval`. It creates a fresh user for each supplied scenario and drives the local Genie planner through the actual shared commerce tools. The report includes task success, constraint violations, average tool calls, latency, and estimated model cost.
 
-Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **5 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
+Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **9 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
 
-Run `npm test` for focused auth/isolation, allergen/diet, confirmation, high-value order, and MCP-tool registry tests.
+Run `npm test` for auth/isolation, SQLite restart persistence, allergen/diet, confirmation, high-value order, and MCP client protocol tests.
 
 ## Feature status
 
@@ -95,4 +95,4 @@ The public source repository is available at [github.com/vandanatulluru/twiggy-g
 
 ## Persistence and trade-offs
 
-Catalogue JSON is under `data/`. User, cart, confirmation, and order state is persisted atomically to `data/app-state.json` (override with `APP_STATE_FILE`). This file-backed store is intended for a single local instance/demo; use a transactional shared database and shared session storage before deploying multiple instances. Keep `.env` and `data/app-state.json` private. `npm run build && npm start` serves the web app and API from one origin.
+Catalogue JSON is under `data/`. Users, sessions, carts, confirmations, and orders are stored in normalized SQLite tables in `data/app-state.sqlite` by default (override with `APP_DATABASE_FILE`). SQLite transactions and foreign keys protect local writes and relationships; an existing JSON state file configured by `APP_STATE_FILE` is imported once. The service currently keeps an in-process state snapshot and is intended to run as one API instance. Use a shared transactional database and durable order worker before scaling to multiple instances. Keep `.env` and the SQLite database private. `npm run build && npm start` serves the web app and API from one origin.

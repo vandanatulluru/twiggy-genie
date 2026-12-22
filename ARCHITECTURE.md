@@ -13,7 +13,7 @@ Browser (Genie)
                                          shared commerce service
                                            ├─ profile policy checks
                                            ├─ catalog JSON (read-only)
-                                           └─ persistent user state
+                                           └─ SQLite user state
 ```
 
 `src/commerce.js` owns authentication, catalogue queries, delivery ETA, profile policy, carts, confirmations, orders, and lifecycle progression. `src/tools.js` defines the common typed MCP tool contract and the dispatcher used by MCP and Genie. `src/mcp.js` creates a stateless Streamable HTTP server per authenticated request. `src/agent.js` provides an OpenAI-compatible tool-calling mode and a local deterministic planner fallback. `src/server.js` hosts REST, SSE, MCP, and the production static client.
@@ -24,15 +24,15 @@ Browser (Genie)
 
 ## Data model
 
-The read-only catalogue is normalized across `restaurants.json` (`R001`–`R120`) and `dishes.json` (`D0001`–`D3000`); each dish references its restaurant ID. Runtime state is stored in `data/app-state.json`:
+The read-only catalogue is normalized across `restaurants.json` (`R001`–`R120`) and `dishes.json` (`D0001`–`D3000`); each dish references its restaurant ID. Runtime state is stored in normalized SQLite tables in `data/app-state.sqlite`:
 
 | Entity | Key and relationships | Important fields |
 |---|---|---|
-| User | UUID | email, scrypt password hash/salt, profile (city/address, diet, allergens, budget) |
-| Session | SHA-256 token digest → user UUID | expiry; raw bearer token is not persisted |
-| Cart | user UUID → item list | dish IDs, quantities, cumulative restrictive constraints |
-| Confirmation | opaque random ID → user UUID | expiry, cart fingerprint, budget cap, acknowledgement, used time |
-| Order | order ID → user UUID and restaurant ID | item snapshot, total, status, ETA, timestamped status history |
+| User | `users.id` UUID; unique non-empty email | scrypt password hash/salt, profile JSON (city/address, diet, allergens, budget) |
+| Session | `sessions.token_digest` → `users.id` | expiry; raw bearer token is not persisted |
+| Cart | `carts.user_id` → `users.id` | dish IDs, quantities, cumulative restrictive constraints |
+| Confirmation | `confirmations.id` → `users.id` | expiry, cart fingerprint, budget cap, acknowledgement, used time |
+| Order | `orders.id` → `users.id` and restaurant ID | item snapshot, total, status, ETA, timestamped status history |
 
 This structure keeps the immutable catalogue separate from user-owned mutable state. A cart is limited to one restaurant; order items are copied at placement so later catalogue edits cannot rewrite order history.
 
@@ -48,6 +48,6 @@ Restaurant descriptions are never included in search/menu results sent to the ag
 
 ## State and scaling
 
-The demo uses a JSON state file, synchronous atomic replacement, and one Node process. This avoids a database setup requirement for evaluation, but it is not safe for concurrent multi-process writes and does not provide database-level transactions. A deployed multi-instance service should replace this adapter with transactions/unique constraints in PostgreSQL or another shared database and a durable order worker. The current order simulator is process-local polling and the JSON file is not appropriate for production personal data.
+The demo uses SQLite with foreign keys, a unique-email index, WAL mode, and transactional writes. A pre-existing JSON state file is imported once. This provides durable structured persistence for the single API process, but the service currently loads an in-memory state snapshot; it is not safe to run multiple application instances against the same database. A deployed multi-instance service should use a shared database with per-operation transactions and a durable order worker. The order simulator is process-local polling.
 
 The application has no live deployment configured. It serves the client and API from one origin in production, which avoids a separate browser/API CORS configuration. A public app URL requires a host for the Node service plus persistent storage and a configured model provider if LLM mode is desired.

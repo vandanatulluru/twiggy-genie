@@ -22,6 +22,20 @@ Browser (Genie)
 
 `preview_order` generates a cryptographically random opaque ID and persists the owning user, five-minute expiry, cart fingerprint, budget cap, and high-value acknowledgement. `place_order` accepts only that exact unused ID and verifies it again against the current cart and restrictions. The UI and model cannot manufacture or extend a valid confirmation. Cart changes delete outstanding confirmations; a successful place consumes the confirmation.
 
+## Data model
+
+The read-only catalogue is normalized across `restaurants.json` (`R001`–`R120`) and `dishes.json` (`D0001`–`D3000`); each dish references its restaurant ID. Runtime state is stored in `data/app-state.json`:
+
+| Entity | Key and relationships | Important fields |
+|---|---|---|
+| User | UUID | email, scrypt password hash/salt, profile (city/address, diet, allergens, budget) |
+| Session | SHA-256 token digest → user UUID | expiry; raw bearer token is not persisted |
+| Cart | user UUID → item list | dish IDs, quantities, cumulative restrictive constraints |
+| Confirmation | opaque random ID → user UUID | expiry, cart fingerprint, budget cap, acknowledgement, used time |
+| Order | order ID → user UUID and restaurant ID | item snapshot, total, status, ETA, timestamped status history |
+
+This structure keeps the immutable catalogue separate from user-owned mutable state. A cart is limited to one restaurant; order items are copied at placement so later catalogue edits cannot rewrite order history.
+
 ## Decide, clarify, or act
 
 The local planner asks one question for underspecified requests or when it finds no safe candidate. Otherwise it searches with profile/request constraints, filters to open restaurants, selects an eligible dish, adds it, and previews it. It never places an order on the initial request. A later explicit affirmative turn is required. The LLM mode has the same eight tool schemas and is constrained by a system policy, but the commerce dispatcher—not the prompt—is authoritative for every safety and order invariant.
@@ -34,4 +48,6 @@ Restaurant descriptions are never included in search/menu results sent to the ag
 
 ## State and scaling
 
-The demo uses a JSON state file, synchronous atomic replacement, and one Node process. It is intentionally simple to run without a database service. It is not safe for concurrent multi-process writes; a deployed multi-instance service should replace this adapter with transactions/unique constraints in PostgreSQL or another shared database and a durable order worker.
+The demo uses a JSON state file, synchronous atomic replacement, and one Node process. This avoids a database setup requirement for evaluation, but it is not safe for concurrent multi-process writes and does not provide database-level transactions. A deployed multi-instance service should replace this adapter with transactions/unique constraints in PostgreSQL or another shared database and a durable order worker. The current order simulator is process-local polling and the JSON file is not appropriate for production personal data.
+
+The application has no live deployment configured. It serves the client and API from one origin in production, which avoids a separate browser/API CORS configuration. A public app URL requires a host for the Node service plus persistent storage and a configured model provider if LLM mode is desired.

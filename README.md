@@ -14,9 +14,13 @@ npm run dev
 
 The web app is at `http://localhost:5173`; the API and MCP endpoint are at `http://localhost:3000`. Sign up in Genie or use the evaluation-token endpoint below. `npm run build` builds the client; `npm start` serves the production build and API from port 3000.
 
-Set `OPENAI_API_KEY` in `.env` to enable the OpenAI-compatible chat-completions agent (`OPENAI_BASE_URL` and `OPENAI_MODEL` are configurable). Without a key, Genie uses the built-in local intent planner, which handles the supplied intent set and calls the same guarded tool dispatcher. The web client streams assistant text and displays tool-call/result traces in either mode.
+`.env.example` documents `PORT`, `APP_STATE_FILE`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`. Set `OPENAI_API_KEY` in `.env` to enable the OpenAI-compatible chat-completions agent. Without a key, Genie uses the built-in local intent planner, which handles the supplied intent set and calls the same guarded tool dispatcher. The web client streams assistant text and displays tool-call/result traces in either mode.
 
-## Evaluation bearer token
+## Test access
+
+There are no shared hard-coded demo credentials. Create a test profile/token with `POST /api/eval/token` using the example below, or create a login through the web sign-up form. The token response can be used as the MCP bearer token; it does not expose a reusable password.
+
+### Evaluation bearer token
 
 This endpoint creates a **fresh** profile and returns an opaque token usable as the MCP bearer token:
 
@@ -63,6 +67,32 @@ Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **1.60 a
 
 Run `npm test` for focused auth/isolation, allergen/diet, confirmation, high-value order, and MCP-tool registry tests.
 
-## Persistence and deployment notes
+## Feature status
+
+| Requirement | Status | Notes |
+|---|---|---|
+| M1 Auth and profile | Implemented | Signup/login, address coordinates, diet, allergens, default budget; per-user carts/orders |
+| M2 Commerce API | Implemented | Dataset-backed search/menu, ETA, closed-restaurant checks, carts, order lifecycle simulator |
+| M3 MCP server | Implemented | Eight named tools, stateless Streamable HTTP, bearer-token isolation, server-validated confirmations |
+| M4 Genie ordering | Implemented | Streaming trace, clarification, cart preview, separate affirmative turn, quantity edits and lower-spice swaps |
+| M5 Guardrails | Implemented | Service-layer diet/allergen checks, ₹2,000 reconfirmation, catalogue descriptions excluded from agent context |
+| M6 Evals | Implemented | `npm run eval` runs 40 supplied intents and reports success, violations, calls, latency, and cost |
+| G1 Tool trace | Implemented | Visible in the web chat |
+| G2 Preference memory | Not implemented | No cross-session order-preference memory |
+| G3 Live pushed tracking | Not implemented | Status can be polled; no SSE/WebSocket order updates |
+| Voice, Hinglish, group orders, weather | Not implemented | Not part of this submission |
+
+## Deployment status
+
+The public source repository is available at [github.com/vandanatulluru/twiggy-genie](https://github.com/vandanatulluru/twiggy-genie), but **the application is not deployed and has no live URL yet**. Run the local commands above for a working instance. A hosting account/service and its deployment configuration are still required before an incognito/live-link check can be completed.
+
+## AI usage log
+
+- **Implementation:** Copilot assisted with code generation, debugging, test writing, and documentation. No production API keys or external user data were used in the code.
+- **Runtime agent:** When configured, Genie calls the OpenAI-compatible Chat Completions API using `OPENAI_MODEL` (default `gpt-4o-mini`) and the same commerce tool dispatcher. Without the key, the deterministic local planner runs instead.
+- **Safety:** Model instructions are supplementary; dietary, allergen, restaurant availability, budget, confirmation ownership, expiry, and cart-fingerprint rules are enforced in the commerce service. Restaurant descriptions are omitted from agent-facing results.
+- **Evaluation:** The documented 40-intent result was measured using the local planner with no model API calls; its reported cost is therefore `$0`, not an LLM quality or hosted cost estimate.
+
+## Persistence and trade-offs
 
 Catalogue JSON is under `data/`. User, cart, confirmation, and order state is persisted atomically to `data/app-state.json` (override with `APP_STATE_FILE`). This file-backed store is intended for a single local instance/demo; use a transactional shared database and shared session storage before deploying multiple instances. Keep `.env` and `data/app-state.json` private. `npm run build && npm start` serves the web app and API from one origin.

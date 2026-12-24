@@ -1,6 +1,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -23,6 +24,7 @@ const { closeStateStore } = await import("../src/storage.js");
 const { executeTool, toolSpecs } = await import("../src/tools.js");
 const { createMcpServerForTesting } = await import("../src/mcp.js");
 const { runLocalAgentTurn } = await import("../src/agent.js");
+const vercelHandler = (await import("../api/[...path].js")).default;
 const restaurants = JSON.parse(fs.readFileSync(new URL("../data/restaurants.json", import.meta.url), "utf8"));
 const dishes = JSON.parse(fs.readFileSync(new URL("../data/dishes.json", import.meta.url), "utf8"));
 
@@ -269,6 +271,22 @@ test("MCP server exposes typed tools over the official client protocol", async (
   } finally {
     await client.close();
     await server.close();
+  }
+});
+
+test("Vercel function adapter routes REST and MCP paths through Express", async () => {
+  const server = createServer((request, response) => vercelHandler(request, response));
+  server.listen(0);
+  try {
+    await new Promise((resolve) => server.once("listening", resolve));
+    const address = server.address();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const health = await fetch(`${baseUrl}/api/health`);
+    assert.equal(health.status, 200);
+    const mcp = await fetch(`${baseUrl}/api/mcp`, { method: "POST" });
+    assert.equal(mcp.status, 401);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
 

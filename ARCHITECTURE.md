@@ -16,7 +16,7 @@ Browser (Genie)
                                            └─ SQLite user state
 ```
 
-`src/commerce.js` owns authentication, catalogue queries, delivery ETA, profile policy, carts, confirmations, orders, and lifecycle progression. `src/tools.js` defines the common typed MCP tool contract and the dispatcher used by MCP and Genie. `src/mcp.js` creates a stateless Streamable HTTP server per authenticated request. `src/agent.js` provides an OpenAI-compatible tool-calling mode and a local deterministic planner fallback. `src/server.js` hosts REST, SSE, MCP, and the production static client.
+`src/commerce.js` owns authentication, catalogue queries, delivery ETA, profile policy, carts, confirmations, orders, and lifecycle progression. `src/tools.js` defines the common typed MCP tool contract and the dispatcher used by MCP and Genie. `src/mcp.js` creates a stateless Streamable HTTP server per authenticated request. `src/agent.js` provides an OpenAI-compatible tool-calling mode and a local deterministic planner fallback. `src/server.js` hosts REST, SSE, MCP, and the production static client. On Vercel, Vite serves the static frontend and `api/[...path].js` routes API/MCP calls to the exported Express app; `vercel.json` includes the read-only catalogue files in the function bundle.
 
 ## Why confirmation IDs are server-side
 
@@ -50,4 +50,4 @@ Restaurant descriptions are never included in search/menu results sent to the ag
 
 The demo uses SQLite with foreign keys, a unique-email index, WAL mode, and transactional writes. A pre-existing JSON state file is imported once. This provides durable structured persistence for the single API process, but the service currently loads an in-memory state snapshot; it is not safe to run multiple application instances against the same database. A deployed multi-instance service should use a shared database with per-operation transactions and a durable order worker. The order simulator is process-local polling.
 
-The application has no live deployment configured. It serves the client and API from one origin in production, which avoids a separate browser/API CORS configuration. A public app URL requires a host for the Node service plus persistent storage and a configured model provider if LLM mode is desired.
+The Vercel deployment serves the frontend and routes API/MCP paths through a Node function. Its `/tmp` SQLite fallback is ephemeral and cannot provide reliable sessions or carts across cold starts and function instances. Durable public ordering requires shared PostgreSQL and an order worker; those services must be provisioned and configured before treating the URL as production-ready.

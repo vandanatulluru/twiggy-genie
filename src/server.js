@@ -50,6 +50,11 @@ function asyncRoute(handler) {
   return (request, response, next) => Promise.resolve(handler(request, response)).catch(next);
 }
 
+app.use((_request, _response, next) => {
+  advanceOrders();
+  next();
+});
+
 app.get("/api/health", (_request, response) => response.json({ status: "ok" }));
 
 app.post("/api/eval/token", (request, response, next) => {
@@ -174,7 +179,7 @@ app.post("/api/chat", requireUser, asyncRoute(async (request, response) => {
   response.end();
 }));
 
-app.all("/mcp", asyncRoute(handleMcpRequest));
+app.all(["/mcp", "/api/mcp"], asyncRoute(handleMcpRequest));
 
 app.use(express.static(path.resolve(root, "../dist")));
 app.get("/{*path}", (request, response, next) => {
@@ -192,8 +197,12 @@ app.use((error, _request, response, _next) => {
   response.status(status).json({ error: error.message || "Request failed" });
 });
 
-setInterval(advanceOrders, 1000).unref();
+export default app;
 
-app.listen(port, () => {
-  console.log(`Twiggy Commerce API and MCP server listening at http://localhost:${port}`);
-});
+const entrypoint = process.argv[1] && path.resolve(process.argv[1]);
+if (entrypoint === fileURLToPath(import.meta.url)) {
+  setInterval(advanceOrders, 1000).unref();
+  app.listen(port, () => {
+    console.log(`Twiggy Commerce API and MCP server listening at http://localhost:${port}`);
+  });
+}

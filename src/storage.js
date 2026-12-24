@@ -1,10 +1,14 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../data");
-const databasePath = path.resolve(process.env.APP_DATABASE_FILE || path.join(dataDir, "app-state.sqlite"));
+const defaultDatabasePath = process.env.VERCEL
+  ? path.join(os.tmpdir(), "twiggy-genie", "app-state.sqlite")
+  : path.join(dataDir, "app-state.sqlite");
+const databasePath = path.resolve(process.env.APP_DATABASE_FILE || defaultDatabasePath);
 fs.mkdirSync(path.dirname(databasePath), { recursive: true });
 
 const database = new Database(databasePath);

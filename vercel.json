@@ -1,0 +1,14 @@
+{
+  "functions": {
+    "api/[...path].js": {
+      "includeFiles": "data/*.json",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/mcp",
+      "destination": "/api/mcp"
+    }
+  ]
+}

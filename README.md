@@ -63,9 +63,9 @@ All commerce routes except account creation/login/evaluation-token creation requ
 
 Run `npm run eval`. It creates a fresh user for each supplied scenario and drives the local Genie planner through the actual shared commerce tools. The report includes task success, constraint violations, average tool calls, latency, and estimated model cost.
 
-Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **9 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
+Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **12 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
 
-Run `npm test` for auth/isolation, SQLite restart persistence, allergen/diet, confirmation, high-value order, and MCP client protocol tests.
+Run `npm test` for auth/isolation, SQLite restart persistence and migration, Vercel function routing, allergen/diet, confirmation, high-value order, and MCP client protocol tests.
 
 ## Feature status
 
@@ -84,7 +84,7 @@ Run `npm test` for auth/isolation, SQLite restart persistence, allergen/diet, co
 
 ## Deployment status
 
-The public source repository is available at [github.com/vandanatulluru/twiggy-genie](https://github.com/vandanatulluru/twiggy-genie), but **the application is not deployed and has no live URL yet**. Run the local commands above for a working instance. A hosting account/service and its deployment configuration are still required before an incognito/live-link check can be completed.
+The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-genie-gules.vercel.app/). The repository now includes a Vercel Node function adapter for `/api/*` and `/mcp`; after the next Vercel deployment, verify `/api/health`, `POST /api/eval/token`, and MCP Inspector before treating the API as live. Vercel's local SQLite database is under `/tmp` and is ephemeral, so account/cart/order data is not durable across cold starts or separate function instances. Configure shared PostgreSQL before using this as a reliable public ordering service.
 
 ## AI usage log
 
@@ -95,4 +95,4 @@ The public source repository is available at [github.com/vandanatulluru/twiggy-g
 
 ## Persistence and trade-offs
 
-Catalogue JSON is under `data/`. Users, sessions, carts, confirmations, and orders are stored in normalized SQLite tables in `data/app-state.sqlite` by default (override with `APP_DATABASE_FILE`). SQLite transactions and foreign keys protect local writes and relationships; an existing JSON state file configured by `APP_STATE_FILE` is imported once. The service currently keeps an in-process state snapshot and is intended to run as one API instance. Use a shared transactional database and durable order worker before scaling to multiple instances. Keep `.env` and the SQLite database private. `npm run build && npm start` serves the web app and API from one origin.
+Catalogue JSON is under `data/`. Users, sessions, carts, confirmations, and orders are stored in normalized SQLite tables in `data/app-state.sqlite` by default (override with `APP_DATABASE_FILE`). SQLite transactions and foreign keys protect local writes and relationships; an existing JSON state file configured by `APP_STATE_FILE` is imported once. On Vercel, SQLite is redirected to ephemeral `/tmp` storage to avoid writing into the read-only deployment bundle; this is only a smoke-test/demo fallback, not durable multi-instance persistence. Configure a shared transactional database and durable order worker before accepting real users. Keep `.env` and the SQLite database private. `npm run build && npm start` serves the web app and API from one origin.

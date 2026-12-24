@@ -84,7 +84,7 @@ Run `npm test` for auth/isolation, SQLite restart persistence and migration, Ver
 
 ## Deployment status
 
-The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-genie-gules.vercel.app/). The repository routes nested `/api/*` and `/mcp` requests through one Vercel Node function; verify `/api/health`, `POST /api/eval/token`, and MCP Inspector after deployment before treating the API as live. Vercel's local SQLite database is under `/tmp` and is ephemeral, so account/cart/order data is not durable across cold starts or separate function instances. Configure shared PostgreSQL before using this as a reliable public ordering service.
+The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-genie-gules.vercel.app/). Nested REST and MCP routes are dispatched through one Vercel Node function. On 2026-12-24, live smoke checks passed for `/api/health`, `POST /api/eval/token`, authenticated `/api/profile`, and MCP `initialize`/`tools/list` (all eight required tools returned). Vercel's local SQLite database is under `/tmp` and is ephemeral, so account/cart/order data is not durable across cold starts or separate function instances. Configure shared PostgreSQL before using this as a reliable public ordering service.
 
 ## AI usage log
 

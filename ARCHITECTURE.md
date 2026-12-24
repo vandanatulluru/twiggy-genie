@@ -16,7 +16,7 @@ Browser (Genie)
                                            └─ SQLite user state
 ```
 
-`src/commerce.js` owns authentication, catalogue queries, delivery ETA, profile policy, carts, confirmations, orders, and lifecycle progression. `src/tools.js` defines the common typed MCP tool contract and the dispatcher used by MCP and Genie. `src/mcp.js` creates a stateless Streamable HTTP server per authenticated request. `src/agent.js` provides an OpenAI-compatible tool-calling mode and a local deterministic planner fallback. `src/server.js` hosts REST, SSE, MCP, and the production static client. On Vercel, Vite serves the static frontend and `api/[...path].js` routes API/MCP calls to the exported Express app; `vercel.json` includes the read-only catalogue files in the function bundle.
+`src/commerce.js` owns authentication, catalogue queries, delivery ETA, profile policy, carts, confirmations, orders, and lifecycle progression. `src/tools.js` defines the common typed MCP tool contract and the dispatcher used by MCP and Genie. `src/mcp.js` creates a stateless Streamable HTTP server per authenticated request. `src/agent.js` provides an OpenAI-compatible tool-calling mode and a local deterministic planner fallback. `src/server.js` hosts REST, SSE, MCP, and the production static client. On Vercel, Vite serves the static frontend and `api/dispatch.js` routes REST/MCP paths through the exported Express app; `vercel.json` includes read-only catalogue files in the function bundle.
 
 ## Why confirmation IDs are server-side
 

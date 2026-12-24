@@ -1,14 +1,21 @@
 {
   "functions": {
-    "api/[...path].js": {
+    "api/dispatch.js": {
       "includeFiles": "data/*.json",
       "maxDuration": 60
     }
   },
-  "rewrites": [
+  "routes": [
     {
-      "source": "/mcp",
-      "destination": "/api/mcp"
+      "src": "/api/(.*)",
+      "dest": "/api/dispatch?__path=/api/$1"
+    },
+    {
+      "src": "/mcp",
+      "dest": "/api/dispatch?__path=/mcp"
+    },
+    {
+      "handle": "filesystem"
     }
   ]
 }

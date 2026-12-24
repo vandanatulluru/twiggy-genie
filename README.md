@@ -63,7 +63,7 @@ All commerce routes except account creation/login/evaluation-token creation requ
 
 Run `npm run eval`. It creates a fresh user for each supplied scenario and drives the local Genie planner through the actual shared commerce tools. The report includes task success, constraint violations, average tool calls, latency, and estimated model cost.
 
-Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **12 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
+Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **13 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
 
 Run `npm test` for auth/isolation, SQLite restart persistence and migration, Vercel function routing, allergen/diet, confirmation, high-value order, and MCP client protocol tests.
 
@@ -84,7 +84,7 @@ Run `npm test` for auth/isolation, SQLite restart persistence and migration, Ver
 
 ## Deployment status
 
-The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-genie-gules.vercel.app/). The repository now includes a Vercel Node function adapter for `/api/*` and `/mcp`; after the next Vercel deployment, verify `/api/health`, `POST /api/eval/token`, and MCP Inspector before treating the API as live. Vercel's local SQLite database is under `/tmp` and is ephemeral, so account/cart/order data is not durable across cold starts or separate function instances. Configure shared PostgreSQL before using this as a reliable public ordering service.
+The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-genie-gules.vercel.app/). The repository routes nested `/api/*` and `/mcp` requests through one Vercel Node function; verify `/api/health`, `POST /api/eval/token`, and MCP Inspector after deployment before treating the API as live. Vercel's local SQLite database is under `/tmp` and is ephemeral, so account/cart/order data is not durable across cold starts or separate function instances. Configure shared PostgreSQL before using this as a reliable public ordering service.
 
 ## AI usage log
 

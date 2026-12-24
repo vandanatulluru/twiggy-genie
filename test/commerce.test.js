@@ -24,7 +24,7 @@ const { closeStateStore } = await import("../src/storage.js");
 const { executeTool, toolSpecs } = await import("../src/tools.js");
 const { createMcpServerForTesting } = await import("../src/mcp.js");
 const { runLocalAgentTurn } = await import("../src/agent.js");
-const vercelHandler = (await import("../api/[...path].js")).default;
+const vercelHandler = (await import("../api/dispatch.js")).default;
 const restaurants = JSON.parse(fs.readFileSync(new URL("../data/restaurants.json", import.meta.url), "utf8"));
 const dishes = JSON.parse(fs.readFileSync(new URL("../data/dishes.json", import.meta.url), "utf8"));
 
@@ -281,9 +281,15 @@ test("Vercel function adapter routes REST and MCP paths through Express", async 
     await new Promise((resolve) => server.once("listening", resolve));
     const address = server.address();
     const baseUrl = `http://127.0.0.1:${address.port}`;
-    const health = await fetch(`${baseUrl}/api/health`);
+    const health = await fetch(`${baseUrl}/api/dispatch?__path=%2Fapi%2Fhealth`);
     assert.equal(health.status, 200);
-    const mcp = await fetch(`${baseUrl}/api/mcp`, { method: "POST" });
+    const tokenResponse = await fetch(`${baseUrl}/api/dispatch?__path=%2Fapi%2Feval%2Ftoken`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }),
+    });
+    assert.equal(tokenResponse.status, 201);
+    const mcp = await fetch(`${baseUrl}/api/dispatch?__path=%2Fmcp`, { method: "POST" });
     assert.equal(mcp.status, 401);
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

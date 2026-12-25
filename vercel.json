@@ -1,7 +1,7 @@
 {
   "functions": {
     "api/dispatch.js": {
-      "includeFiles": "data/*.json",
+      "includeFiles": ["data/*.json", "migrations/*.sql"],
       "maxDuration": 60
     }
   },

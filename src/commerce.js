@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadState, persistState } from "./storage.js";
+import { getState, persistState } from "./storage.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(root, "../data");
@@ -21,10 +21,25 @@ const cityCoordinates = {
 const confirmationLifetimeMs = 5 * 60 * 1000;
 const highValueThreshold = 2000;
 
-let state = loadState();
+const state = new Proxy({}, {
+  get(_target, property) {
+    return getState()[property];
+  },
+  set(_target, property, value) {
+    getState()[property] = value;
+    return true;
+  },
+  ownKeys() {
+    return Reflect.ownKeys(getState());
+  },
+  getOwnPropertyDescriptor(_target, property) {
+    const descriptor = Object.getOwnPropertyDescriptor(getState(), property);
+    return descriptor ? { ...descriptor, configurable: true } : undefined;
+  },
+});
 
 function persist() {
-  persistState(state);
+  persistState(getState());
 }
 
 function normalizeAllergen(value) {

@@ -13,7 +13,7 @@ Browser (Genie)
                                          shared commerce service
                                            ├─ profile policy checks
                                            ├─ catalog JSON (read-only)
-                                           └─ SQLite user state
+                                           └─ PostgreSQL (Neon) or local SQLite state
 ```
 
 `src/commerce.js` owns authentication, catalogue queries, delivery ETA, profile policy, carts, confirmations, orders, and lifecycle progression. `src/tools.js` defines the common typed MCP tool contract and the dispatcher used by MCP and Genie. `src/mcp.js` creates a stateless Streamable HTTP server per authenticated request. `src/agent.js` provides an OpenAI-compatible tool-calling mode and a local deterministic planner fallback. `src/server.js` hosts REST, SSE, MCP, and the production static client. On Vercel, Vite serves the static frontend and `api/dispatch.js` routes REST/MCP paths through the exported Express app; `vercel.json` includes read-only catalogue files in the function bundle.
@@ -48,6 +48,6 @@ Restaurant descriptions are never included in search/menu results sent to the ag
 
 ## State and scaling
 
-The demo uses SQLite with foreign keys, a unique-email index, WAL mode, and transactional writes. A pre-existing JSON state file is imported once. This provides durable structured persistence for the single API process, but the service currently loads an in-memory state snapshot; it is not safe to run multiple application instances against the same database. A deployed multi-instance service should use a shared database with per-operation transactions and a durable order worker. The order simulator is process-local polling.
+When `DATABASE_URL` is set, versioned SQL migrations create normalized Postgres tables. The app uses a pooled `pg` connection, Vercel's pool lifecycle helper, a transaction per API/MCP request, and a Postgres advisory lock while reading/modifying/flushing the in-memory state snapshot. This makes the same durable records visible across cold starts and instances and prevents snapshot write races, but serializes requests and rewrites complete user-state tables; replace this snapshot adapter with per-entity SQL operations before scaling throughput. Without `DATABASE_URL`, SQLite remains the local fallback with foreign keys, a unique-email index, WAL, and transactional writes; legacy JSON can be imported into SQLite.
 
-The Vercel deployment serves the frontend and routes API/MCP paths through a Node function. Its `/tmp` SQLite fallback is ephemeral and cannot provide reliable sessions or carts across cold starts and function instances. Durable public ordering requires shared PostgreSQL and an order worker; those services must be provisioned and configured before treating the URL as production-ready.
+The Vercel deployment serves the frontend and routes API/MCP paths through a Node function. It requires `DATABASE_URL` in Vercel's Production environment to use Neon Postgres; the `/tmp` SQLite fallback is ephemeral and is only suitable for smoke checks. The lifecycle simulator advances order state on requests; a durable background worker would be needed for scheduled transitions independent of traffic.

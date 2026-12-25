@@ -14,7 +14,9 @@ npm run dev
 
 The web app is at `http://localhost:5173`; the API and MCP endpoint are at `http://localhost:3000`. Sign up in Genie or use the evaluation-token endpoint below. `npm run build` builds the client; `npm start` serves the production build and API from port 3000.
 
-`.env.example` documents `PORT`, `APP_DATABASE_FILE`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`. Runtime state is stored in a local SQLite database. Existing `APP_STATE_FILE` JSON state is imported once at startup. Set `OPENAI_API_KEY` in `.env` to enable the OpenAI-compatible chat-completions agent. Without a key, Genie uses the built-in local intent planner, which handles the supplied intent set and calls the same guarded tool dispatcher. The web client streams assistant text and displays tool-call/result traces in either mode.
+`.env.example` documents `PORT`, `DATABASE_URL`, `APP_DATABASE_FILE`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`. If `DATABASE_URL` is set, the app uses PostgreSQL; otherwise it uses local SQLite. `.env.local` is loaded for local development (and is ignored by Git). Existing `APP_STATE_FILE` JSON state is imported into SQLite only; it is not automatically copied to PostgreSQL. Set `OPENAI_API_KEY` in `.env` or `.env.local` to enable the OpenAI-compatible chat-completions agent. Without a key, Genie uses the built-in local intent planner, which handles the supplied intent set and calls the same guarded tool dispatcher. The web client streams assistant text and displays tool-call/result traces in either mode.
+
+With Neon’s `.env.local` present, run `npm run db:check` to connect using `DATABASE_URL_UNPOOLED`, apply pending versioned schema migrations, and verify table access. This command creates Twiggy’s schema in the Neon branch selected by the direct connection URL. App requests use pooled `DATABASE_URL`.
 
 ## Test access
 
@@ -44,7 +46,7 @@ Supported `diet` values are `veg`, `jain`, `eggetarian`, and `nonveg`; cities ar
 
 Configure a remote MCP server with transport **Streamable HTTP**, URL `http://localhost:3000/mcp`, and request header `Authorization: Bearer <token>`. For MCP Inspector, run `npx @modelcontextprotocol/inspector`, select Streamable HTTP, enter that URL, and set the same bearer header in its authorization/header controls. The endpoint is stateless and authenticates each request.
 
-For the deployed app, set the MCP server URL to `https://twiggy-genie-gules.vercel.app/mcp` and use the live bearer token created above. Test tokens and user data use ephemeral SQLite on Vercel and may not survive a cold start.
+For the deployed app, set the MCP server URL to `https://twiggy-genie-gules.vercel.app/mcp` and use the live bearer token created above. Set `DATABASE_URL` in the Vercel project’s Production environment to the Neon pooled connection string; do not commit or share it. Without this variable, Vercel falls back to ephemeral SQLite and test tokens/user data may not survive a cold start.
 
 The eight tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Each returns a JSON result as MCP structured content and readable text content.
 
@@ -73,7 +75,7 @@ All commerce routes except account creation/login/evaluation-token creation requ
 
 Run `npm run eval`. It creates a fresh user for each supplied scenario and drives the local Genie planner through the actual shared commerce tools. The report includes task success, constraint violations, average tool calls, latency, and estimated model cost.
 
-Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **10 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
+Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **15 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
 
 Run `npm test` for auth/isolation, SQLite restart persistence and migration, Vercel function routing, repeat-order preference safety, allergen/diet, confirmation, high-value order, and MCP client protocol tests.
 
@@ -94,7 +96,7 @@ Run `npm test` for auth/isolation, SQLite restart persistence and migration, Ver
 
 ## Deployment status
 
-The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-genie-gules.vercel.app/). Nested REST and MCP routes are dispatched through one Vercel Node function. On 2026-12-24, live smoke checks passed for `/api/health`, `POST /api/eval/token`, authenticated `/api/profile`, and MCP `initialize`/`tools/list` (all eight required tools returned). Vercel's local SQLite database is under `/tmp` and is ephemeral, so account/cart/order data is not durable across cold starts or separate function instances. Configure shared PostgreSQL before using this as a reliable public ordering service.
+The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-genie-gules.vercel.app/). Nested REST and MCP routes are dispatched through one Vercel Node function. On 2026-12-24, live smoke checks passed for `/api/health`, `POST /api/eval/token`, authenticated `/api/profile`, and MCP `initialize`/`tools/list` (all eight required tools returned). The app uses PostgreSQL when `DATABASE_URL` is configured; otherwise Vercel falls back to ephemeral `/tmp` SQLite. Check `/api/health` for the active storage driver. The Neon URL must also be added to Vercel’s Production environment before durable persistence is active.
 
 ## AI usage log
 
@@ -105,4 +107,4 @@ The frontend deployment URL is [twiggy-genie-gules.vercel.app](https://twiggy-ge
 
 ## Persistence and trade-offs
 
-Catalogue JSON is under `data/`. Users, sessions, carts, confirmations, and orders are stored in normalized SQLite tables in `data/app-state.sqlite` by default (override with `APP_DATABASE_FILE`). SQLite transactions and foreign keys protect local writes and relationships; an existing JSON state file configured by `APP_STATE_FILE` is imported once. On Vercel, SQLite is redirected to ephemeral `/tmp` storage to avoid writing into the read-only deployment bundle; this is only a smoke-test/demo fallback, not durable multi-instance persistence. Configure a shared transactional database and durable order worker before accepting real users. Keep `.env` and the SQLite database private. `npm run build && npm start` serves the web app and API from one origin.
+Catalogue JSON is under `data/`. Users, sessions, carts, confirmations, and orders use the versioned SQL migration in `migrations/001_runtime_state.sql`. With `DATABASE_URL`, the app applies pending migrations and runs each API/MCP request in a PostgreSQL transaction using a connection pool; it serializes state snapshots with an advisory lock to prevent concurrent requests from overwriting each other. This is correct for the assignment’s small dataset, but loads and rewrites state snapshots and serializes requests, so it is not a high-throughput design. Without `DATABASE_URL`, local SQLite remains the fallback and imports an existing `APP_STATE_FILE` once. Keep `.env`, `.env.local`, and database files private. `npm run build && npm start` serves the web app and API from one origin.

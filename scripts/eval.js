@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 process.env.APP_DATABASE_FILE = path.join(os.tmpdir(), `twiggy-genie-eval-${randomUUID()}.sqlite`);
 process.env.APP_DISABLE_LEGACY_IMPORT = "1";
+process.env.APP_STORAGE = "sqlite";
 delete process.env.APP_STATE_FILE;
 const { createEvalToken, getUserForToken, isDishAllowed, viewCart } = await import("../src/commerce.js");
 const { closeStateStore } = await import("../src/storage.js");

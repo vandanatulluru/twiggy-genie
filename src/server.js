@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./env.js";
 import express from "express";
 import cors from "cors";
 import path from "node:path";
@@ -23,6 +23,7 @@ import {
 } from "./commerce.js";
 import { runAgentTurn } from "./agent.js";
 import { handleMcpRequest } from "./mcp.js";
+import { getStorageDriver, withState } from "./storage.js";
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -43,115 +44,139 @@ function requireUser(request, response, next) {
     return;
   }
   request.user = user;
-  next();
+  return next();
 }
 
 function asyncRoute(handler) {
   return (request, response, next) => Promise.resolve(handler(request, response)).catch(next);
 }
 
-app.use((_request, _response, next) => {
-  advanceOrders();
-  next();
-});
+function stateRoute(handler) {
+  return (request, response, next) => {
+    const finishResponse = response.end.bind(response);
+    let endArguments;
+    response.end = (...args) => {
+      endArguments = args;
+      return response;
+    };
+    withState(() => handler(request, response, next))
+      .then(() => {
+        response.end = finishResponse;
+        if (endArguments) finishResponse(...endArguments);
+      })
+      .catch((error) => {
+        response.end = finishResponse;
+        next(error);
+      });
+  };
+}
 
-app.get("/api/health", (_request, response) => response.json({ status: "ok" }));
+function userRoute(handler) {
+  return stateRoute((request, response, next) => {
+    return requireUser(request, response, () => {
+      advanceOrders();
+      return handler(request, response, next);
+    });
+  });
+}
 
-app.post("/api/eval/token", (request, response, next) => {
+app.get("/api/health", stateRoute((_request, response) => response.json({ status: "ok", storage: getStorageDriver() })));
+
+app.post("/api/eval/token", stateRoute((request, response, next) => {
   try {
     response.status(201).json({ token: createEvalToken(request.body || {}) });
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.post("/api/auth/signup", (request, response, next) => {
+app.post("/api/auth/signup", stateRoute((request, response, next) => {
   try {
     response.status(201).json(signup(request.body || {}));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.post("/api/auth/login", (request, response, next) => {
+app.post("/api/auth/login", stateRoute((request, response, next) => {
   try {
     response.json(login(request.body || {}));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.get("/api/profile", requireUser, (request, response) => response.json(getProfile(request.user)));
+app.get("/api/profile", userRoute((request, response) => response.json(getProfile(request.user))));
 
-app.patch("/api/profile", requireUser, (request, response, next) => {
+app.patch("/api/profile", userRoute((request, response, next) => {
   try {
     response.json(updateProfile(request.user, request.body || {}));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.get("/api/restaurants", requireUser, (request, response) => response.json(searchRestaurants(request.user, request.query)));
+app.get("/api/restaurants", userRoute((request, response) => response.json(searchRestaurants(request.user, request.query))));
 
-app.get("/api/restaurants/:id/menu", requireUser, (request, response, next) => {
+app.get("/api/restaurants/:id/menu", userRoute((request, response, next) => {
   try {
     response.json(getMenu(request.user, request.params.id, request.query));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.get("/api/cart", requireUser, (request, response) => response.json(viewCart(request.user)));
+app.get("/api/cart", userRoute((request, response) => response.json(viewCart(request.user))));
 
-app.post("/api/cart/items", requireUser, (request, response, next) => {
+app.post("/api/cart/items", userRoute((request, response, next) => {
   try {
     response.status(201).json(addToCart(request.user, request.body || {}));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.patch("/api/cart/items/:dishId", requireUser, (request, response, next) => {
+app.patch("/api/cart/items/:dishId", userRoute((request, response, next) => {
   try {
     response.json(setCartQuantity(request.user, request.params.dishId, Number(request.body?.quantity)));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.post("/api/orders/preview", requireUser, (request, response, next) => {
+app.post("/api/orders/preview", userRoute((request, response, next) => {
   try {
     response.json(previewOrder(request.user, request.body || {}));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.post("/api/orders", requireUser, (request, response, next) => {
+app.post("/api/orders", userRoute((request, response, next) => {
   try {
     response.status(201).json(placeOrder(request.user, request.body || {}));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.get("/api/orders/:id", requireUser, (request, response, next) => {
+app.get("/api/orders/:id", userRoute((request, response, next) => {
   try {
     response.json(trackOrder(request.user, request.params.id));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.delete("/api/orders/:id", requireUser, (request, response, next) => {
+app.delete("/api/orders/:id", userRoute((request, response, next) => {
   try {
     response.json(cancelOrder(request.user, request.params.id));
   } catch (error) {
     next(error);
   }
-});
+}));
 
-app.post("/api/chat", requireUser, asyncRoute(async (request, response) => {
+app.post("/api/chat", userRoute(asyncRoute(async (request, response) => {
   const { message, threadId } = request.body || {};
   if (typeof message !== "string" || !message.trim()) {
     response.status(400).json({ error: "message is required" });
@@ -177,9 +202,9 @@ app.post("/api/chat", requireUser, asyncRoute(async (request, response) => {
     emit({ type: "error", message: error.message || "Agent request failed" });
   }
   response.end();
-}));
+})));
 
-app.all(["/mcp", "/api/mcp"], asyncRoute(handleMcpRequest));
+app.all(["/mcp", "/api/mcp"], stateRoute(asyncRoute(handleMcpRequest)));
 
 app.use(express.static(path.resolve(root, "../dist")));
 app.get("/{*path}", (request, response, next) => {
@@ -201,7 +226,6 @@ export default app;
 
 const entrypoint = process.argv[1] && path.resolve(process.argv[1]);
 if (entrypoint === fileURLToPath(import.meta.url)) {
-  setInterval(advanceOrders, 1000).unref();
   app.listen(port, () => {
     console.log(`Twiggy Commerce API and MCP server listening at http://localhost:${port}`);
   });

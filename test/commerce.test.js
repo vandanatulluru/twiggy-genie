@@ -11,6 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 process.env.APP_DATABASE_FILE = path.join(os.tmpdir(), `twiggy-genie-test-${randomUUID()}.sqlite`);
 process.env.APP_DISABLE_LEGACY_IMPORT = "1";
+process.env.APP_STORAGE = "sqlite";
 delete process.env.APP_STATE_FILE;
 after(() => {
   closeStateStore();
@@ -315,12 +316,23 @@ test("Vercel function adapter routes REST and MCP paths through Express", async 
     const baseUrl = `http://127.0.0.1:${address.port}`;
     const health = await fetch(`${baseUrl}/api/dispatch?__path=%2Fapi%2Fhealth`);
     assert.equal(health.status, 200);
+    assert.equal((await health.json()).storage, "sqlite");
     const tokenResponse = await fetch(`${baseUrl}/api/dispatch?__path=%2Fapi%2Feval%2Ftoken`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 }),
     });
     assert.equal(tokenResponse.status, 201);
+    const { token } = await tokenResponse.json();
+    const authHeaders = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    const added = await fetch(`${baseUrl}/api/dispatch?__path=%2Fapi%2Fcart%2Fitems`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ dish_id: "D0001" }),
+    });
+    assert.equal(added.status, 201);
+    const cart = await fetch(`${baseUrl}/api/dispatch?__path=%2Fapi%2Fcart`, { headers: authHeaders });
+    assert.equal((await cart.json()).items[0].dishId, "D0001");
     const mcp = await fetch(`${baseUrl}/api/dispatch?__path=%2Fmcp`, { method: "POST" });
     assert.equal(mcp.status, 401);
   } finally {

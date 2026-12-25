@@ -10,14 +10,19 @@
     "start": "tsx src/server.js",
     "build": "vite build",
     "test": "node --test",
-    "eval": "node scripts/eval.js"
+    "eval": "node scripts/eval.js",
+    "db:check": "node scripts/db-check.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",
+    "@neon/config": "^1.19.0",
+    "@neon/env": "^2.1.32",
+    "@vercel/functions": "^4.0.8",
     "better-sqlite3": "^12.4.1",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
+    "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^4.6.7"

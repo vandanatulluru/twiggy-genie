@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { getUserForToken } from "./commerce.js";
+import { advanceOrders, getUserForToken } from "./commerce.js";
 import { executeTool, toolSpecs } from "./tools.js";
 
 function bearerToken(request) {
@@ -34,6 +34,7 @@ export async function handleMcpRequest(request, response) {
     response.status(401).json({ error: "Valid bearer token required" });
     return;
   }
+  advanceOrders();
   const server = makeMcpServer(user);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

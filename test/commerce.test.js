@@ -191,6 +191,38 @@ test("orders require a current user-bound preview and unchanged cart", () => {
   assert.throws(() => commerce.placeOrder(owner, { confirmation_id: currentPreview.confirmation_id }), /invalid, expired/);
 });
 
+test("order history is isolated and Genie can repeat a safe previous order", async () => {
+  const customer = user({ diet: "veg", budget: 1000 });
+  const other = user({ diet: "veg" });
+  commerce.addToCart(customer, { dish_id: "D0001", quantity: 2 });
+  const preview = commerce.previewOrder(customer);
+  const previousOrder = commerce.placeOrder(customer, { confirmation_id: preview.confirmation_id });
+  assert.equal(commerce.getOrderHistory(other).length, 0);
+  assert.equal(commerce.getOrderHistory(customer)[0].id, previousOrder.id);
+
+  const threadId = `usual-${randomUUID()}`;
+  const repeated = await runLocalAgentTurn(customer, threadId, "my usual from Chaat Hub 1");
+  assert.equal(repeated.needsConfirmation, true);
+  assert.equal(repeated.order, undefined);
+  assert.equal(repeated.cart.items[0].dishId, "D0001");
+  assert.equal(repeated.cart.items[0].quantity, 2);
+  const confirmed = await runLocalAgentTurn(customer, threadId, "yes");
+  assert.ok(confirmed.order);
+});
+
+test("Genie will not repeat a past order that conflicts with updated allergens", async () => {
+  const customer = user({ diet: "veg" });
+  commerce.addToCart(customer, { dish_id: "D0003" });
+  const preview = commerce.previewOrder(customer);
+  commerce.placeOrder(customer, { confirmation_id: preview.confirmation_id });
+  commerce.updateProfile(customer, { allergens: ["tree_nut"] });
+
+  const result = await runLocalAgentTurn(customer, `unsafe-usual-${randomUUID()}`, "my usual from Chaat Hub 1");
+  assert.equal(result.needsClarification, true);
+  assert.match(result.text, /won't repeat it/i);
+  assert.deepEqual(commerce.viewCart(customer).items, []);
+});
+
 test("order confirmation ids expire before placement", () => {
   const customer = user();
   commerce.addToCart(customer, { dish_id: "D0001" });

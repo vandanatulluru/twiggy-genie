@@ -1,5 +1,5 @@
 import { executeTool, toolSpecs } from "./tools.js";
-import { setCartQuantity, viewCart } from "./commerce.js";
+import { getOrderHistory, setCartQuantity, viewCart } from "./commerce.js";
 
 const threads = new Map();
 const affirmative = /^(yes|yeah|yep|confirm|place it|place order|go ahead|do it|order it|yes,? place|confirm order)[.! ]*$/i;
@@ -142,6 +142,68 @@ async function localTurn(user, thread, text, onEvent) {
     try {
       const order = callTool(user, thread, "cancel_order", { order_id: orderId }, onEvent);
       return { text: `Order ${order.id} has been cancelled.`, order, needsConfirmation: false };
+    } catch (error) {
+      return { text: explainGuardrail(error), needsConfirmation: false };
+    }
+  }
+
+  if (/\b(?:my )?usual\b/i.test(normalized)) {
+    const restaurantQuery = normalized.match(/\b(?:from|at)\s+(.+?)(?:[?.!,]|$)/i)?.[1]?.trim();
+    if (!restaurantQuery) {
+      return { text: "Which restaurant should I use for your usual order?", needsClarification: true, needsConfirmation: false };
+    }
+    if (viewCart(user).items.length) {
+      return { text: "Your cart already has items. Please place or clear it before I repeat a past order.", needsClarification: true, needsConfirmation: false };
+    }
+    const previousOrder = getOrderHistory(user).find((order) =>
+      order.status !== "CANCELLED" && order.restaurant.name.toLowerCase().includes(restaurantQuery.toLowerCase()));
+    if (!previousOrder) {
+      return { text: `I couldn't find a previous order from ${restaurantQuery}. Which restaurant would you like instead?`, needsClarification: true, needsConfirmation: false };
+    }
+    try {
+      const ownedOrder = callTool(user, thread, "track_order", { order_id: previousOrder.id }, onEvent);
+      const constraints = parseConstraints(normalized, user);
+      const menu = callTool(user, thread, "get_menu", {
+        restaurant_id: ownedOrder.restaurant.id,
+        diet: constraints.diet,
+        allergens: constraints.allergens,
+      }, onEvent);
+      const safeDishes = new Map(menu.dishes.map((dish) => [dish.id, dish]));
+      if (!menu.restaurant.is_open || ownedOrder.items.some((item) => !safeDishes.has(item.dishId))) {
+        return {
+          text: `Your previous order from ${menu.restaurant.name} no longer fully meets your current diet and allergen restrictions, or the restaurant is closed. I won't repeat it. Would you like me to find a safe alternative?`,
+          needsClarification: true,
+          needsConfirmation: false,
+        };
+      }
+      let cart;
+      for (const item of ownedOrder.items) {
+        cart = callTool(user, thread, "add_to_cart", {
+          dish_id: item.dishId,
+          quantity: item.quantity,
+          diet: constraints.diet,
+          allergens: constraints.allergens,
+        }, onEvent);
+      }
+      thread.lastDishId = ownedOrder.items.at(-1).dishId;
+      thread.lastBudgetCap = constraints.budgetCap;
+      const preview = callTool(user, thread, "preview_order", {
+        budget_cap: constraints.budgetCap || user.profile.budget,
+      }, onEvent);
+      if (preview.needs_reconfirmation) {
+        return {
+          text: `I found your previous order from ${menu.restaurant.name}. The total is ₹${preview.subtotal}, above ₹2,000. Please explicitly confirm this amount before I proceed.`,
+          cart,
+          preview,
+          needsConfirmation: true,
+        };
+      }
+      return {
+        text: `I found your previous order from ${menu.restaurant.name} and rebuilt it. Here's the cart preview: ₹${preview.subtotal}, ETA ${preview.delivery_eta_minutes} minutes. Reply "yes" to place this order, or tell me what to change.`,
+        cart,
+        preview,
+        needsConfirmation: true,
+      };
     } catch (error) {
       return { text: explainGuardrail(error), needsConfirmation: false };
     }

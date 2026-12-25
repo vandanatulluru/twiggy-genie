@@ -38,7 +38,7 @@ This structure keeps the immutable catalogue separate from user-owned mutable st
 
 ## Decide, clarify, or act
 
-The local planner asks one question for underspecified requests or when it finds no safe candidate. Otherwise it searches with profile/request constraints, filters to open restaurants, selects an eligible dish, adds it, and previews it. It never places an order on the initial request. A later explicit affirmative turn is required. The LLM mode has the same eight tool schemas and is constrained by a system policy, but the commerce dispatcher—not the prompt—is authoritative for every safety and order invariant.
+The local planner asks one question for underspecified requests or when it finds no safe candidate. Otherwise it searches with profile/request constraints, filters to open restaurants, selects an eligible dish, adds it, and previews it. It can also rebuild a previous order from the named restaurant, after rechecking current availability, diet, and allergens. It never places an order on the initial request. A later explicit affirmative turn is required. The LLM mode has the same eight tool schemas and is constrained by a system policy, but the commerce dispatcher—not the prompt—is authoritative for every safety and order invariant.
 
 ## Data and ETA
 

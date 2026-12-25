@@ -459,6 +459,16 @@ export function trackOrder(user, orderId) {
   return publicOrder(order);
 }
 
+export function getOrderHistory(user) {
+  return Object.values(state.orders)
+    .filter((order) => order.userId === user.id)
+    .sort((first, second) => second.createdAt.localeCompare(first.createdAt))
+    .map((order) => ({
+      ...publicOrder(order),
+      created_at: order.createdAt,
+    }));
+}
+
 export function cancelOrder(user, orderId) {
   const order = state.orders[orderId];
   if (!order || order.userId !== user.id) throw new Error("Order not found");

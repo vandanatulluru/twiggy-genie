@@ -30,11 +30,21 @@ $result = Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/eval/tok
 $token = $result.token
 ```
 
+To create a fresh test user on the live deployment, use the same profile with this base URL:
+
+```powershell
+$profile = @{ diet = "veg"; allergens = @("peanut"); city = "Bengaluru"; budget = 500 } | ConvertTo-Json
+$result = Invoke-RestMethod -Method Post -Uri https://twiggy-genie-gules.vercel.app/api/eval/token -ContentType "application/json" -Body $profile
+$token = $result.token
+```
+
 Supported `diet` values are `veg`, `jain`, `eggetarian`, and `nonveg`; cities are Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune. Tokens expire after 30 days. Sign-up and login endpoints are `POST /api/auth/signup` and `POST /api/auth/login`.
 
 ## MCP client setup
 
 Configure a remote MCP server with transport **Streamable HTTP**, URL `http://localhost:3000/mcp`, and request header `Authorization: Bearer <token>`. For MCP Inspector, run `npx @modelcontextprotocol/inspector`, select Streamable HTTP, enter that URL, and set the same bearer header in its authorization/header controls. The endpoint is stateless and authenticates each request.
+
+For the deployed app, set the MCP server URL to `https://twiggy-genie-gules.vercel.app/mcp` and use the live bearer token created above. Test tokens and user data use ephemeral SQLite on Vercel and may not survive a cold start.
 
 The eight tools are `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Each returns a JSON result as MCP structured content and readable text content.
 
@@ -63,9 +73,9 @@ All commerce routes except account creation/login/evaluation-token creation requ
 
 Run `npm run eval`. It creates a fresh user for each supplied scenario and drives the local Genie planner through the actual shared commerce tools. The report includes task success, constraint violations, average tool calls, latency, and estimated model cost.
 
-Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **13 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
+Last run: **40/40 tasks passed (100.0%)**, **0 constraint violations**, **2.15 average tool calls**, **10 ms average local latency**, **$0.000000 estimated model cost**. This measures the local deterministic planner on this machine; it is not an LLM-quality or production-latency claim. Re-run the script for current measurements.
 
-Run `npm test` for auth/isolation, SQLite restart persistence and migration, Vercel function routing, allergen/diet, confirmation, high-value order, and MCP client protocol tests.
+Run `npm test` for auth/isolation, SQLite restart persistence and migration, Vercel function routing, repeat-order preference safety, allergen/diet, confirmation, high-value order, and MCP client protocol tests.
 
 ## Feature status
 
@@ -74,11 +84,11 @@ Run `npm test` for auth/isolation, SQLite restart persistence and migration, Ver
 | M1 Auth and profile | Implemented | Signup/login, address coordinates, diet, allergens, default budget; per-user carts/orders |
 | M2 Commerce API | Implemented | Dataset-backed search/menu, ETA, closed-restaurant checks, carts, order lifecycle simulator |
 | M3 MCP server | Implemented | Eight named tools, stateless Streamable HTTP, bearer-token isolation, server-validated confirmations |
-| M4 Genie ordering | Implemented | Streaming trace, clarification, cart preview, separate affirmative turn, quantity edits and lower-spice swaps |
+| M4 Genie ordering | Implemented | Streaming trace, clarification, cart preview, separate affirmative turn, quantity edits, lower-spice swaps, and safe repeat of prior orders |
 | M5 Guardrails | Implemented | Service-layer diet/allergen checks, ₹2,000 reconfirmation, catalogue descriptions excluded from agent context |
 | M6 Evals | Implemented | `npm run eval` runs 40 supplied intents and reports success, violations, calls, latency, and cost |
 | G1 Tool trace | Implemented | Visible in the web chat |
-| G2 Preference memory | Not implemented | No cross-session order-preference memory |
+| G2 Preference memory | Partial | Local planner can repeat a prior safe order from a named restaurant; saved order history must persist for this to work |
 | G3 Live pushed tracking | Not implemented | Status can be polled; no SSE/WebSocket order updates |
 | Voice, Hinglish, group orders, weather | Not implemented | Not part of this submission |
 
